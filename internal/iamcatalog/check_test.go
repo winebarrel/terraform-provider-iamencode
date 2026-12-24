@@ -1278,6 +1278,91 @@ func TestCheckPolicy_ConditionKey_WildcardAction_IncludesResourceLevelKeys(t *te
 	require.NoError(t, iamcatalog.CheckPolicy(context.Background(), c, policy))
 }
 
+// withUnattributedKeys mirrors how AWS publishes states:HTTPEndpoint: the key
+// is in the service-level ConditionKeys, but no action or resource type lists
+// it. The other keys are tied to an action, an (action, resource) pair, or a
+// resource type, so they must stay restricted.
+func withUnattributedKeys(t *testing.T) *iamcatalog.Catalog {
+	t.Helper()
+	fs := newFakeServerWithKeys(t, map[string]fakeServiceData{
+		"states": {
+			actions: map[string][]string{
+				"InvokeHTTPEndpoint": nil,
+				"StartExecution":     {"states:StateMachineQualifier", "states:ActionTag/${key}"},
+				"DescribeExecution":  nil,
+			},
+			actionResources: map[string][]string{
+				"DescribeExecution": {"execution"},
+			},
+			actionResourceKeys: map[string]map[string][]string{
+				"DescribeExecution": {"execution": {"states:PairKey"}},
+			},
+			resources: map[string][]string{
+				"execution": {"arn:${Partition}:states:${Region}:${Account}:execution:${Name}"},
+			},
+			resourceKeys: map[string][]string{
+				"execution": {"states:ResourceKey", "states:ResourceTag/${key}"},
+			},
+			svcConditionKeys: []string{
+				"states:HTTPEndpoint",
+				"states:LooseTag/${key}",
+				"states:StateMachineQualifier",
+				"states:ActionTag/${key}",
+				"states:PairKey",
+				"states:ResourceKey",
+				"states:ResourceTag/${key}",
+			},
+			svcKeyTypes: map[string]string{"states:HTTPEndpoint": "String"},
+		},
+		"s3": {
+			actions: map[string][]string{"GetObject": nil},
+		},
+	})
+	return iamcatalog.New(fs.server.URL)
+}
+
+func TestCheckPolicy_ConditionKey_Unattributed(t *testing.T) {
+	const notValid = "is not valid for the statement's actions"
+	tests := []struct {
+		name     string
+		action   string
+		operator string
+		key      string
+		wantErr  string // empty means the policy must pass
+	}{
+		{"action without keys", "states:InvokeHTTPEndpoint", "StringEquals", "states:HTTPEndpoint", ""},
+		{"action with other keys", "states:StartExecution", "StringEquals", "states:HTTPEndpoint", ""},
+		{"case-insensitive", "states:InvokeHTTPEndpoint", "StringEquals", "states:httpendpoint", ""},
+		{"placeholder key", "states:InvokeHTTPEndpoint", "StringEquals", "states:LooseTag/env", ""},
+		{"type still checked", "states:InvokeHTTPEndpoint", "NumericEquals", "states:HTTPEndpoint", "expects a Numeric key"},
+		{"typo", "states:InvokeHTTPEndpoint", "StringEquals", "states:HTTPEndpont", notValid},
+		{"other service", "s3:GetObject", "StringEquals", "states:HTTPEndpoint", notValid},
+		{"tied to another action", "states:InvokeHTTPEndpoint", "StringEquals", "states:StateMachineQualifier", notValid},
+		{"placeholder tied to another action", "states:InvokeHTTPEndpoint", "StringEquals", "states:ActionTag/env", notValid},
+		{"tied to an action-resource pair", "states:InvokeHTTPEndpoint", "StringEquals", "states:PairKey", notValid},
+		{"tied to a resource type", "states:InvokeHTTPEndpoint", "StringEquals", "states:ResourceKey", notValid},
+		{"placeholder tied to a resource type", "states:InvokeHTTPEndpoint", "StringEquals", "states:ResourceTag/env", notValid},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := map[string]any{
+				"Statement": map[string]any{
+					"Action": tc.action,
+					"Condition": map[string]any{
+						tc.operator: map[string]any{tc.key: "1"},
+					},
+				},
+			}
+			err := iamcatalog.CheckPolicy(context.Background(), withUnattributedKeys(t), policy)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
 func TestCheckPolicy_ConditionType_UnknownOperator_SkipsTypeCheck(t *testing.T) {
 	// An operator we don't recognize (future AWS addition, or just garbage)
 	// must not produce a type-mismatch flag. The keyspace check still
