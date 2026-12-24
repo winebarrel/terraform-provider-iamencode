@@ -89,6 +89,17 @@ type Service struct {
 	allKeyPrefixes      map[string]struct{}            // lowercased, trailing ':' or '/' kept
 	keyPrefixesByAction map[string]map[string]struct{} // action name to prefix set
 
+	// unattributedKeys / unattributedKeyPrefixes hold the condition keys that
+	// AWS lists only in the service-level ConditionKeys, without tying them to
+	// any action or resource type. For example, states:HTTPEndpoint applies to
+	// states:InvokeHTTPEndpoint, but the action's entry does not mention it.
+	// The feed does not say which actions consume these keys, so
+	// checkConditions accepts them on every action of the service. The
+	// trade-off is a known false negative (the key slips past on an unrelated
+	// action) in exchange for not rejecting AWS-documented policies.
+	unattributedKeys        map[string]struct{} // lowercased
+	unattributedKeyPrefixes map[string]struct{} // lowercased, trailing ':' or '/' kept
+
 	// arnsByAction maps lowercased action name to the ARN-format regexes
 	// accepted for that action. An entry is always present for every known
 	// action; the slice may be empty.
@@ -298,8 +309,12 @@ func (c *Catalog) fetchService(ctx context.Context, prefix string) (*Service, er
 	allKeys := make(map[string]struct{}, len(raw.ConditionKeys))
 	allKeyPrefixes := make(map[string]struct{})
 	keyTypes := make(map[string]string, len(raw.ConditionKeys))
+	// Start with every service-level key; the loops below delete each key they
+	// find on an action or a resource type, leaving the unattributed ones.
+	unattributedKeys := make(map[string]struct{})
+	unattributedKeyPrefixes := make(map[string]struct{})
 	for _, ck := range raw.ConditionKeys {
-		addConditionKey(ck.Name, nil, nil, allKeys, allKeyPrefixes)
+		addConditionKey(ck.Name, unattributedKeys, unattributedKeyPrefixes, allKeys, allKeyPrefixes)
 		if len(ck.Types) > 0 {
 			keyTypes[canonicalKeyName(ck.Name)] = strings.TrimPrefix(ck.Types[0], "ArrayOf")
 		}
@@ -341,6 +356,8 @@ func (c *Catalog) fetchService(ctx context.Context, prefix string) (*Service, er
 		keysByResource[lr] = r.ConditionKeys
 		for _, k := range r.ConditionKeys {
 			addConditionKey(k, nil, nil, allKeys, allKeyPrefixes)
+			delete(unattributedKeys, canonicalKeyName(k))
+			delete(unattributedKeyPrefixes, canonicalKeyName(k))
 		}
 	}
 
@@ -348,10 +365,11 @@ func (c *Catalog) fetchService(ctx context.Context, prefix string) (*Service, er
 	for _, a := range raw.Actions {
 		la := strings.ToLower(a.Name)
 		actions[la] = struct{}{}
-		// Always record entries, even empty ones. An empty set means "this
-		// action takes no service-specific condition keys" (only aws:*
-		// globals); skipping the empty case would let the check fall back to
-		// service-wide keys and admit unrelated keys.
+		// Always record entries, even empty ones. An empty set means "AWS ties
+		// no service-specific condition keys to this action" (only aws:*
+		// globals and the service's unattributed keys pass); skipping the
+		// empty case would let the check fall back to service-wide keys and
+		// admit unrelated keys.
 		set := make(map[string]struct{}, len(a.ActionConditionKeys))
 		prefixSet := make(map[string]struct{})
 		for _, k := range a.ActionConditionKeys {
@@ -373,6 +391,12 @@ func (c *Catalog) fetchService(ctx context.Context, prefix string) (*Service, er
 				addConditionKey(k, set, prefixSet, allKeys, allKeyPrefixes)
 			}
 		}
+		for k := range set {
+			delete(unattributedKeys, k)
+		}
+		for p := range prefixSet {
+			delete(unattributedKeyPrefixes, p)
+		}
 		keysByAction[la] = set
 		keyPrefixesByAction[la] = prefixSet
 
@@ -387,15 +411,17 @@ func (c *Catalog) fetchService(ctx context.Context, prefix string) (*Service, er
 		arnsByAction[la] = ps
 	}
 	return &Service{
-		Name:                raw.Name,
-		actions:             actions,
-		allKeys:             allKeys,
-		keysByAction:        keysByAction,
-		allKeyPrefixes:      allKeyPrefixes,
-		keyPrefixesByAction: keyPrefixesByAction,
-		arnsByAction:        arnsByAction,
-		allArns:             allArns,
-		keyTypes:            keyTypes,
+		Name:                    raw.Name,
+		unattributedKeys:        unattributedKeys,
+		unattributedKeyPrefixes: unattributedKeyPrefixes,
+		actions:                 actions,
+		allKeys:                 allKeys,
+		keysByAction:            keysByAction,
+		allKeyPrefixes:          allKeyPrefixes,
+		keyPrefixesByAction:     keyPrefixesByAction,
+		arnsByAction:            arnsByAction,
+		allArns:                 allArns,
+		keyTypes:                keyTypes,
 	}, nil
 }
 

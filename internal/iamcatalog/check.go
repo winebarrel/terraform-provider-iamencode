@@ -27,10 +27,12 @@ import (
 //     condition keys the statement's actions consume. Keys with the "aws:"
 //     prefix are AWS-global and always pass; service-specific keys are looked
 //     up per action (so "s3:prefix" passes on "s3:ListBucket" but fails on
-//     "s3:GetObject"). Wildcards are asymmetric: a wildcard name like "s3:*"
-//     or "s3:Get*" falls back to the service-wide ConditionKeys union, while a
-//     wildcard service prefix like "*:GetObject" or the bare "*" skips the
-//     condition check, since no single service catalog can be selected.
+//     "s3:GetObject"). Keys the service declares without tying them to any
+//     action or resource type pass on all of its actions. Wildcards are
+//     asymmetric: a wildcard name like "s3:*" or "s3:Get*" falls back to the
+//     service-wide ConditionKeys union, while a wildcard service prefix like
+//     "*:GetObject" or the bare "*" skips the condition check, since no single
+//     service catalog can be selected.
 //
 //  3. Resource ARNs. Each Resource value must match an ARN template of at least
 //     one of the statement's actions (e.g. a bucket ARN does not pass on
@@ -242,6 +244,11 @@ func checkConditions(ctx context.Context, c *Catalog, stmt map[string]any, stmtI
 		}
 		maps.Copy(allowed, keys)
 		maps.Copy(allowedPrefixes, prefixes)
+		// Keys AWS declares for the service without tying them to any action
+		// or resource type: we can't tell which actions consume them, so
+		// accept them on all of the service's actions.
+		maps.Copy(allowed, svc.unattributedKeys)
+		maps.Copy(allowedPrefixes, svc.unattributedKeyPrefixes)
 		// Merge type info too. Same key declared by multiple services should
 		// have the same type; last write wins if they disagree (unlikely).
 		maps.Copy(keyTypes, svc.keyTypes)

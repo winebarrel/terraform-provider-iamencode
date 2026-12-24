@@ -37,7 +37,9 @@ func (r PolicyStrictFunction) Definition(_ context.Context, _ function.Definitio
 			"expanding them would require fetching every AWS service.\n" +
 			"2. Every key inside `Condition` must be valid for the statement's actions. Keys with the `aws:` prefix are " +
 			"AWS-global and always allowed; service-specific keys are looked up per action (so `s3:prefix` is allowed on " +
-			"`s3:ListBucket` but rejected on `s3:GetObject`). A wildcard action name (`s3:*`, `s3:Get*`) falls back to the " +
+			"`s3:ListBucket` but rejected on `s3:GetObject`). Keys that the reference lists for a service without tying them " +
+			"to any action or resource type (such as `states:HTTPEndpoint`) are allowed on all of that service's " +
+			"actions. A wildcard action name (`s3:*`, `s3:Get*`) falls back to the " +
 			"service-wide set of condition keys. A wildcard service prefix (`*:GetObject`) or the bare `*` Action skips the " +
 			"check, because the keyspace cannot be narrowed.\n" +
 			"3. Each `Condition` operator must match its key's declared type. For example `s3:max-keys` is numeric, so " +
