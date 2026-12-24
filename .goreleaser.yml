@@ -42,3 +42,7 @@ signs:
       - "${artifact}"
 changelog:
   disable: true
+release:
+  # Published by the release workflow.
+  draft: true
+  replace_existing_draft: true
