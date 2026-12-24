@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   goreleaser:
@@ -33,3 +35,24 @@ jobs:
         env:
           GPG_FINGERPRINT: ${{ steps.import_gpg.outputs.fingerprint }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The release is still a draft here. It is published once the lock file
+      # hashes and the attestations are in place.
+      - name: Generate lock file hashes
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          file=dist/terraform-provider-iamencode_${version}.terraform.lock.hcl
+          scripts/lock-hashes.sh "$version" dist > "$file"
+          cat "$file"
+      - name: Attest
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/*_SHA256SUMS
+            dist/*.terraform.lock.hcl
+      - name: Publish release
+        run: |
+          gh release upload "$GITHUB_REF_NAME" dist/*.terraform.lock.hcl --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

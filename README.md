@@ -90,6 +90,17 @@ output "policy_strict" {
 - `NotAction` / `NotResource` statements skip the action and resource-ARN checks, because the inverted set has no fixed list to check against.
 - Known limitation: a few resource ARNs whose templates lack a literal `/` but whose actual values contain `/` (CloudWatch Logs log-group names such as `/aws/lambda/foo`) get flagged. Use `Resource = "*"` or a wildcard ARN as a workaround.
 
+## Verifying releases
+
+`terraform init` gets both the packages and the key that signs them through the Terraform Registry. To check a package without relying on the registry, use the hashes published in the GitHub release. Each release since v1.10.0 has a `terraform-provider-iamencode_<version>.terraform.lock.hcl` file with the `h1:` and `zh:` hashes for all platforms:
+
+```sh
+gh release download v1.10.0 -R winebarrel/terraform-provider-iamencode -p '*.terraform.lock.hcl'
+gh attestation verify terraform-provider-iamencode_1.10.0.terraform.lock.hcl -R winebarrel/terraform-provider-iamencode
+```
+
+Add its `provider` block to `.terraform.lock.hcl` before running `terraform init`. Terraform then refuses a package that does not match. The attestation shows that the file was built by the release workflow of this repository. The zip files and `SHA256SUMS` have attestations too.
+
 ## Development
 
 ### Requirements
