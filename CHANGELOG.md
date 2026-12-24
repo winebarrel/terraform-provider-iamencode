@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.10.0] - 2026-08-14
+## [1.10.0] - 2026-12-24
 
 - Updated `jsonschema/v6` to v6.0.3. Numeric literals that overflow to `+Inf`/`-Inf` (e.g. `1e1000`) are now rejected during schema validation instead of at JSON encoding, so `policy` / `policy_strict` report "invalid IAM policy" instead of "encode IAM policy" for these.
 - Fixed validation error snippets occasionally pointing at the wrong property for an invalid condition operator key.
